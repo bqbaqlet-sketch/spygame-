@@ -1,0 +1,1388 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Кто шпион?</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.3.4/mqtt.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@300;400;600;700;900&family=Golos+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0a0f;
+    --surface: #111118;
+    --surface2: #1a1a24;
+    --border: #2a2a3a;
+    --accent: #e63946;
+    --accent2: #f4a261;
+    --green: #2dc653;
+    --text: #e8e8f0;
+    --muted: #6b6b80;
+    --spy: #e63946;
+    --civil: #2dc653;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Golos Text', sans-serif;
+    overflow-x: hidden;
+  }
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: radial-gradient(ellipse 80% 60% at 50% 0%, #1a0a1a 0%, transparent 60%),
+                radial-gradient(ellipse 40% 40% at 80% 100%, #0a1020 0%, transparent 50%);
+    pointer-events: none; z-index: 0;
+  }
+
+  /* CANVAS */
+  #bgCanvas {
+    position: fixed; inset: 0; z-index: 0; opacity: 0.35;
+    pointer-events: none;
+  }
+
+  /* LAYOUT */
+  #app {
+    position: relative; z-index: 1;
+    min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+
+  /* SCREENS */
+  .screen { display: none; width: 100%; max-width: 520px; animation: fadeIn .4s ease; }
+  .screen.active { display: flex; flex-direction: column; gap: 18px; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+
+  /* LOGO */
+  .logo {
+    text-align: center;
+    font-family: 'Unbounded', sans-serif;
+    font-weight: 900;
+    font-size: clamp(2rem, 6vw, 3rem);
+    letter-spacing: -1px;
+    line-height: 1;
+    background: linear-gradient(135deg, #e63946 0%, #f4a261 60%, #e63946 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    background-clip: text;
+    filter: drop-shadow(0 0 30px rgba(230,57,70,.4));
+  }
+  .logo-sub {
+    text-align: center;
+    font-family: 'Unbounded', sans-serif;
+    font-size: .65rem; letter-spacing: .4em; text-transform: uppercase;
+    color: var(--muted); margin-top: 6px;
+  }
+
+  /* CARD */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 24px;
+    position: relative;
+    overflow: hidden;
+  }
+  .card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(230,57,70,.5), transparent);
+  }
+
+  /* INPUTS */
+  input[type=text] {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--text);
+    font-family: 'Golos Text', sans-serif;
+    font-size: 1rem;
+    padding: 13px 16px;
+    outline: none;
+    transition: border-color .2s;
+  }
+  input[type=text]:focus { border-color: var(--accent); }
+  input[type=text]::placeholder { color: var(--muted); }
+
+  /* BUTTONS */
+  .btn {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 13px 22px;
+    border-radius: 10px;
+    border: none; cursor: pointer;
+    font-family: 'Golos Text', sans-serif;
+    font-size: .95rem; font-weight: 600;
+    transition: all .2s; position: relative; overflow: hidden;
+    text-decoration: none;
+  }
+  .btn::after {
+    content: '';
+    position: absolute; inset: 0;
+    background: white; opacity: 0;
+    transition: opacity .15s;
+  }
+  .btn:hover::after { opacity: .07; }
+  .btn:active { transform: scale(.97); }
+  .btn-primary {
+    background: linear-gradient(135deg, #e63946, #c1121f);
+    color: #fff;
+    box-shadow: 0 4px 20px rgba(230,57,70,.35);
+  }
+  .btn-secondary {
+    background: var(--surface2);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .btn-ghost {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+  .btn-green {
+    background: linear-gradient(135deg, #2dc653, #1a9e3f);
+    color: #fff;
+    box-shadow: 0 4px 20px rgba(45,198,83,.3);
+  }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+
+  /* SECTION TITLE */
+  .sec-title {
+    font-family: 'Unbounded', sans-serif;
+    font-size: .75rem; letter-spacing: .2em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 4px;
+  }
+
+  /* ROOM CODE */
+  .room-code {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 2.2rem; font-weight: 700;
+    letter-spacing: .2em; text-align: center;
+    color: var(--accent2);
+    text-shadow: 0 0 30px rgba(244,162,97,.4);
+    padding: 12px;
+    background: var(--surface2);
+    border-radius: 12px;
+    border: 1px dashed var(--border);
+    cursor: pointer;
+    transition: border-color .2s;
+  }
+  .room-code:hover { border-color: var(--accent2); }
+
+  /* PLAYER LIST */
+  .player-list { display: flex; flex-direction: column; gap: 8px; }
+  .player-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px;
+    background: var(--surface2);
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    transition: all .3s;
+    position: relative; overflow: hidden;
+  }
+  .player-item.eliminated {
+    opacity: .45;
+    text-decoration: line-through;
+    border-color: var(--accent);
+  }
+  .player-item.current-turn {
+    border-color: var(--accent2);
+    box-shadow: 0 0 15px rgba(244,162,97,.2);
+  }
+  .player-avatar {
+    width: 36px; height: 36px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Unbounded', sans-serif; font-size: .85rem; font-weight: 700;
+    flex-shrink: 0;
+  }
+  .player-name { flex: 1; font-weight: 500; }
+  .player-badge {
+    font-size: .7rem; padding: 2px 8px; border-radius: 20px;
+    font-family: 'Unbounded', sans-serif; letter-spacing: .05em;
+  }
+  .badge-host { background: rgba(244,162,97,.15); color: var(--accent2); border: 1px solid rgba(244,162,97,.3); }
+  .badge-you { background: rgba(45,198,83,.15); color: var(--green); border: 1px solid rgba(45,198,83,.3); }
+  .badge-dead { background: rgba(230,57,70,.15); color: var(--accent); border: 1px solid rgba(230,57,70,.3); }
+
+  /* ROLE CARD */
+  .role-reveal {
+    text-align: center; padding: 30px 20px;
+    border-radius: 16px;
+    position: relative; overflow: hidden;
+  }
+  .role-reveal.spy {
+    background: linear-gradient(135deg, rgba(230,57,70,.15), rgba(180,30,40,.05));
+    border: 1px solid rgba(230,57,70,.3);
+  }
+  .role-reveal.civil {
+    background: linear-gradient(135deg, rgba(45,198,83,.12), rgba(30,150,60,.04));
+    border: 1px solid rgba(45,198,83,.25);
+  }
+  .role-icon { font-size: 3rem; margin-bottom: 12px; display: block; }
+  .role-label {
+    font-family: 'Unbounded', sans-serif;
+    font-size: .6rem; letter-spacing: .3em; text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+  .role-name {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 1.5rem; font-weight: 700;
+    margin-bottom: 16px;
+  }
+  .role-reveal.spy .role-name { color: var(--spy); }
+  .role-reveal.civil .role-name { color: var(--civil); }
+  .word-display {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 1.8rem; font-weight: 900;
+    letter-spacing: .02em;
+    padding: 14px 24px;
+    background: var(--surface2);
+    border-radius: 12px;
+    display: inline-block;
+  }
+  .word-label {
+    font-size: .75rem; color: var(--muted); margin-bottom: 8px;
+    font-family: 'Golos Text', sans-serif;
+  }
+
+  /* CHAT */
+  #chatBox {
+    height: 240px; overflow-y: auto;
+    background: var(--surface2);
+    border-radius: 12px;
+    padding: 12px;
+    display: flex; flex-direction: column; gap: 8px;
+    border: 1px solid var(--border);
+    scroll-behavior: smooth;
+  }
+  #chatBox::-webkit-scrollbar { width: 4px; }
+  #chatBox::-webkit-scrollbar-track { background: transparent; }
+  #chatBox::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .chat-msg {
+    display: flex; flex-direction: column; gap: 2px;
+    animation: msgIn .25s ease;
+  }
+  @keyframes msgIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+  .chat-msg.system { align-items: center; }
+  .chat-msg.system .msg-bubble {
+    background: rgba(244,162,97,.1); color: var(--accent2);
+    border: 1px solid rgba(244,162,97,.2);
+    font-size: .78rem; text-align: center;
+    font-style: italic; padding: 5px 12px;
+  }
+  .msg-sender { font-size: .72rem; color: var(--muted); padding: 0 4px; }
+  .msg-bubble {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 12px;
+    font-size: .88rem; line-height: 1.4;
+    max-width: 100%;
+    word-break: break-word;
+  }
+  .chat-input-row {
+    display: flex; gap: 8px; align-items: stretch;
+  }
+  #chatInput {
+    flex: 1;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--text);
+    font-family: 'Golos Text', sans-serif;
+    font-size: .9rem;
+    padding: 10px 14px;
+    outline: none;
+    transition: border-color .2s;
+    resize: none;
+  }
+  #chatInput:focus { border-color: var(--accent2); }
+  #chatInput:disabled { opacity: .4; }
+  #sendBtn {
+    padding: 10px 16px;
+    background: linear-gradient(135deg, #e63946, #c1121f);
+    border: none; border-radius: 10px;
+    color: #fff; cursor: pointer;
+    font-size: 1rem;
+    transition: all .2s;
+    flex-shrink: 0;
+  }
+  #sendBtn:hover { transform: scale(1.05); }
+  #sendBtn:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+
+  /* TIMER */
+  .timer-wrap {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px;
+    background: var(--surface2);
+    border-radius: 12px;
+    border: 1px solid var(--border);
+  }
+  .timer-label { flex: 1; font-size: .85rem; color: var(--muted); }
+  .timer-value {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 1.4rem; font-weight: 700;
+    min-width: 40px; text-align: right;
+    transition: color .3s;
+  }
+  .timer-bar-wrap {
+    width: 100%; height: 4px;
+    background: var(--surface2); border-radius: 2px; overflow: hidden;
+  }
+  .timer-bar {
+    height: 100%; border-radius: 2px;
+    background: linear-gradient(90deg, var(--green), var(--accent2), var(--accent));
+    transition: width .9s linear, background-color .3s;
+  }
+
+  /* VOTE */
+  .vote-item {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px;
+    background: var(--surface2);
+    border-radius: 12px;
+    border: 2px solid var(--border);
+    cursor: pointer;
+    transition: all .2s;
+  }
+  .vote-item:hover { border-color: var(--accent); background: rgba(230,57,70,.07); }
+  .vote-item.voted-for { border-color: var(--accent); background: rgba(230,57,70,.12); }
+  .vote-count {
+    font-family: 'Unbounded', sans-serif;
+    font-size: .9rem; font-weight: 700;
+    color: var(--accent); min-width: 24px; text-align: right;
+  }
+
+  /* TOAST */
+  #toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 20px;
+    font-size: .85rem; z-index: 1000;
+    pointer-events: none;
+    opacity: 0; transition: opacity .3s;
+    white-space: nowrap;
+    max-width: 90vw;
+  }
+  #toast.show { opacity: 1; }
+
+  /* OVERLAY */
+  #overlay {
+    position: fixed; inset: 0; z-index: 500;
+    background: rgba(0,0,0,.85);
+    display: none; align-items: center; justify-content: center;
+    flex-direction: column; gap: 24px;
+    backdrop-filter: blur(8px);
+  }
+  #overlay.show { display: flex; animation: fadeIn .4s ease; }
+  .overlay-title {
+    font-family: 'Unbounded', sans-serif;
+    font-size: clamp(1.5rem, 5vw, 2.5rem); font-weight: 900;
+    text-align: center;
+  }
+  .overlay-sub { color: var(--muted); text-align: center; font-size: .9rem; }
+
+  /* CANVAS OVERLAY */
+  #overlayCanvas {
+    position: fixed; inset: 0; z-index: 501; pointer-events: none;
+  }
+
+  /* GAME LAYOUT */
+  #gameScreen {
+    max-width: 760px !important;
+  }
+  .game-grid {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 620px) {
+    .game-grid { grid-template-columns: 1fr; }
+  }
+  .game-sidebar { display: flex; flex-direction: column; gap: 12px; }
+  .game-main { display: flex; flex-direction: column; gap: 12px; }
+
+  /* TURN INDICATOR */
+  .turn-indicator {
+    padding: 10px 14px;
+    background: rgba(244,162,97,.1);
+    border: 1px solid rgba(244,162,97,.25);
+    border-radius: 10px;
+    font-size: .82rem; color: var(--accent2);
+    text-align: center;
+    font-weight: 500;
+  }
+
+  /* PHASE BADGE */
+  .phase-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 12px;
+    border-radius: 20px;
+    font-family: 'Unbounded', sans-serif;
+    font-size: .6rem; letter-spacing: .15em; text-transform: uppercase;
+    background: var(--surface2); border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .phase-badge.active { background: rgba(230,57,70,.12); border-color: rgba(230,57,70,.3); color: var(--accent); }
+  .phase-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:.3;} }
+
+  /* MISC */
+  .divider { height: 1px; background: var(--border); }
+  .flex-row { display: flex; gap: 10px; }
+  .flex-col { display: flex; flex-direction: column; gap: 10px; }
+  .text-center { text-align: center; }
+  .text-muted { color: var(--muted); font-size: .85rem; }
+  .emoji-big { font-size: 3.5rem; text-align: center; display: block; }
+  .connection-status {
+    position: fixed; top: 16px; right: 16px;
+    display: flex; align-items: center; gap: 6px;
+    font-size: .72rem; color: var(--muted);
+    padding: 5px 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px; z-index: 100;
+  }
+  .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .conn-dot.connected { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .conn-dot.error { background: var(--accent); }
+</style>
+</head>
+<body>
+
+<canvas id="bgCanvas"></canvas>
+<canvas id="overlayCanvas"></canvas>
+
+<div class="connection-status">
+  <div class="conn-dot" id="connDot"></div>
+  <span id="connText">Подключение...</span>
+</div>
+
+<div id="toast"></div>
+<div id="overlay">
+  <div class="overlay-title" id="overlayTitle"></div>
+  <div class="overlay-sub" id="overlaySub"></div>
+  <button class="btn btn-primary" id="overlayBtn" style="min-width:200px">Новая игра</button>
+</div>
+
+<div id="app">
+
+  <!-- MENU -->
+  <div class="screen active" id="menuScreen">
+    <div class="logo">Кто шпион?</div>
+    <div class="logo-sub">Социальная игра на дедукцию</div>
+    <div class="card flex-col">
+      <div class="sec-title">Ваше имя</div>
+      <input type="text" id="playerName" placeholder="Введите имя..." maxlength="16">
+      <div class="flex-row">
+        <button class="btn btn-primary" style="flex:1" onclick="createRoom()">🏠 Создать комнату</button>
+        <button class="btn btn-secondary" style="flex:1" onclick="showJoin()">🚪 Войти</button>
+      </div>
+    </div>
+    <div class="card flex-col" id="joinCard" style="display:none">
+      <div class="sec-title">Код комнаты</div>
+      <input type="text" id="roomCodeInput" placeholder="Введите код..." maxlength="6" style="text-transform:uppercase;letter-spacing:.2em;font-family:Unbounded,sans-serif;text-align:center">
+      <button class="btn btn-green" onclick="joinRoom()">Войти в комнату</button>
+    </div>
+  </div>
+
+  <!-- LOBBY -->
+  <div class="screen" id="lobbyScreen">
+    <div class="logo" style="font-size:1.5rem">Кто шпион?</div>
+    <div class="card flex-col">
+      <div class="sec-title">Код комнаты</div>
+      <div class="room-code" id="displayCode" onclick="copyCode()" title="Нажмите для копирования">——</div>
+      <div class="text-muted text-center" style="margin-top:-6px">Нажмите, чтобы скопировать</div>
+    </div>
+    <div class="card flex-col">
+      <div class="sec-title">Игроки (<span id="playerCount">0</span>)</div>
+      <div class="player-list" id="lobbyPlayers"></div>
+      <div class="text-muted text-center" id="waitingText">Ожидание игроков...</div>
+    </div>
+    <button class="btn btn-primary" id="startBtn" onclick="startGame()" style="display:none">▶ Начать игру</button>
+    <button class="btn btn-ghost" onclick="leaveRoom()">← Выйти</button>
+  </div>
+
+  <!-- ROLE REVEAL -->
+  <div class="screen" id="roleScreen">
+    <div class="logo" style="font-size:1.3rem">Кто шпион?</div>
+    <div class="card flex-col" id="roleCard">
+      <div id="roleRevealContent"></div>
+    </div>
+    <button class="btn btn-primary" onclick="readyToPlay()">Готов к игре →</button>
+  </div>
+
+  <!-- GAME -->
+  <div class="screen" id="gameScreen">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div class="logo" style="font-size:1.1rem">Кто шпион?</div>
+      <div class="phase-badge active" id="phaseBadge"><div class="phase-dot"></div><span id="phaseText">Обсуждение</span></div>
+    </div>
+    <div class="game-grid">
+      <div class="game-sidebar">
+        <div class="card flex-col" style="padding:16px">
+          <div class="sec-title">Игроки</div>
+          <div class="player-list" id="gamePlayers"></div>
+        </div>
+        <div class="card flex-col" style="padding:16px" id="myRoleCardSmall">
+          <div class="sec-title">Моя роль</div>
+          <div id="myRoleMini"></div>
+        </div>
+      </div>
+      <div class="game-main">
+        <div class="turn-indicator" id="turnIndicator">Ожидание хода...</div>
+        <div class="timer-wrap" id="timerWrap" style="display:none">
+          <div class="timer-label" id="timerLabel">Ход игрока</div>
+          <div class="timer-value" id="timerValue">15</div>
+        </div>
+        <div class="timer-bar-wrap" id="timerBarWrap" style="display:none">
+          <div class="timer-bar" id="timerBar" style="width:100%"></div>
+        </div>
+        <div id="chatBox"></div>
+        <div class="chat-input-row">
+          <input type="text" id="chatInput" placeholder="Ваше сообщение..." disabled maxlength="200">
+          <button id="sendBtn" onclick="sendChat()" disabled>➤</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- VOTE -->
+  <div class="screen" id="voteScreen">
+    <div class="logo" style="font-size:1.3rem">Голосование</div>
+    <div class="card flex-col">
+      <div class="sec-title">Кто шпион? Выберите подозреваемого</div>
+      <div class="player-list" id="voteList"></div>
+    </div>
+    <div class="card text-center" id="voteStatus">
+      <div class="text-muted">Ожидание голосов...</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ══════════════════════════════════════
+// BACKGROUND CANVAS ANIMATION
+// ══════════════════════════════════════
+const bgCanvas = document.getElementById('bgCanvas');
+const bgCtx = bgCanvas.getContext('2d');
+const overlayCanvas = document.getElementById('overlayCanvas');
+const overlayCtx = overlayCanvas.getContext('2d');
+
+function resizeCanvases() {
+  bgCanvas.width = window.innerWidth;
+  bgCanvas.height = window.innerHeight;
+  overlayCanvas.width = window.innerWidth;
+  overlayCanvas.height = window.innerHeight;
+}
+resizeCanvases();
+window.addEventListener('resize', resizeCanvases);
+
+// Floating particles
+const particles = [];
+for (let i = 0; i < 60; i++) {
+  particles.push({
+    x: Math.random() * window.innerWidth,
+    y: Math.random() * window.innerHeight,
+    r: Math.random() * 1.5 + .3,
+    vx: (Math.random() - .5) * .3,
+    vy: (Math.random() - .5) * .3,
+    opacity: Math.random() * .5 + .1,
+    hue: Math.random() > .5 ? 350 : 25
+  });
+}
+
+function drawBg() {
+  bgCtx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+  for (const p of particles) {
+    p.x += p.vx; p.y += p.vy;
+    if (p.x < 0) p.x = bgCanvas.width;
+    if (p.x > bgCanvas.width) p.x = 0;
+    if (p.y < 0) p.y = bgCanvas.height;
+    if (p.y > bgCanvas.height) p.y = 0;
+    bgCtx.beginPath();
+    bgCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    bgCtx.fillStyle = `hsla(${p.hue}, 80%, 60%, ${p.opacity})`;
+    bgCtx.fill();
+  }
+  requestAnimationFrame(drawBg);
+}
+drawBg();
+
+// ══════════════════════════════════════
+// OVERLAY CANVAS ANIMATIONS
+// ══════════════════════════════════════
+let overlayAnim = null;
+
+function playConfetti(win = true) {
+  const pieces = [];
+  for (let i = 0; i < 120; i++) {
+    pieces.push({
+      x: Math.random() * overlayCanvas.width,
+      y: -20,
+      vy: Math.random() * 4 + 2,
+      vx: (Math.random() - .5) * 3,
+      rot: Math.random() * 360,
+      rotV: (Math.random() - .5) * 8,
+      w: Math.random() * 10 + 5,
+      h: Math.random() * 6 + 3,
+      color: win
+        ? [`#2dc653`,`#f4a261`,`#ffd166`,`#06d6a0`][Math.floor(Math.random()*4)]
+        : [`#e63946`,`#6b6b80`,`#1a1a24`,`#c1121f`][Math.floor(Math.random()*4)],
+      alpha: 1
+    });
+  }
+  let frame = 0;
+  function animate() {
+    overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
+    pieces.forEach(p => {
+      p.x += p.vx; p.y += p.vy; p.rot += p.rotV;
+      if (frame > 60) p.alpha -= .012;
+      overlayCtx.save();
+      overlayCtx.globalAlpha = Math.max(0, p.alpha);
+      overlayCtx.translate(p.x, p.y);
+      overlayCtx.rotate(p.rot * Math.PI / 180);
+      overlayCtx.fillStyle = p.color;
+      overlayCtx.fillRect(-p.w/2, -p.h/2, p.w, p.h);
+      overlayCtx.restore();
+    });
+    frame++;
+    if (pieces.some(p => p.alpha > 0)) {
+      overlayAnim = requestAnimationFrame(animate);
+    } else {
+      overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
+    }
+  }
+  if (overlayAnim) cancelAnimationFrame(overlayAnim);
+  animate();
+}
+
+function playElimination(name) {
+  let frame = 0;
+  const total = 80;
+  function animate() {
+    overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
+    const prog = frame / total;
+    const cx = overlayCanvas.width / 2;
+    const cy = overlayCanvas.height / 2;
+    // Red expanding ring
+    overlayCtx.beginPath();
+    overlayCtx.arc(cx, cy, prog * 200, 0, Math.PI*2);
+    overlayCtx.strokeStyle = `rgba(230,57,70,${.8 - prog})`;
+    overlayCtx.lineWidth = 4;
+    overlayCtx.stroke();
+    // Inner flash
+    if (frame < 20) {
+      overlayCtx.globalAlpha = (20-frame)/20 * .3;
+      overlayCtx.fillStyle = '#e63946';
+      overlayCtx.fillRect(0,0,overlayCanvas.width,overlayCanvas.height);
+      overlayCtx.globalAlpha = 1;
+    }
+    // Text
+    if (frame > 15) {
+      overlayCtx.save();
+      overlayCtx.globalAlpha = Math.min(1, (frame-15)/20);
+      overlayCtx.font = `bold ${Math.floor(24 + prog*8)}px Unbounded, sans-serif`;
+      overlayCtx.fillStyle = '#e63946';
+      overlayCtx.textAlign = 'center';
+      overlayCtx.textBaseline = 'middle';
+      overlayCtx.fillText(`${name} выбывает!`, cx, cy);
+      overlayCtx.restore();
+    }
+    frame++;
+    if (frame < total) {
+      overlayAnim = requestAnimationFrame(animate);
+    } else {
+      overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
+    }
+  }
+  if (overlayAnim) cancelAnimationFrame(overlayAnim);
+  animate();
+}
+
+// ══════════════════════════════════════
+// WORD DATABASE
+// ══════════════════════════════════════
+const WORD_PAIRS = [
+  ["Кошка","Тигр"], ["Пицца","Пирог"], ["Море","Река"], ["Самолёт","Вертолёт"],
+  ["Шоколад","Карамель"], ["Врач","Медсестра"], ["Школа","Университет"],
+  ["Гитара","Скрипка"], ["Лето","Весна"], ["Луна","Звезда"],
+  ["Кофе","Чай"], ["Футбол","Хоккей"], ["Пляж","Бассейн"],
+  ["Робот","Компьютер"], ["Замок","Дворец"], ["Акула","Дельфин"],
+  ["Дождь","Снег"], ["Рюкзак","Сумка"], ["Книга","Журнал"],
+  ["Велосипед","Самокат"], ["Банан","Апельсин"], ["Пожарник","Полицейский"],
+  ["Диван","Кресло"], ["Метро","Автобус"], ["Торт","Пирожное"],
+  ["Волк","Лиса"], ["Телефон","Планшет"], ["Кино","Театр"],
+  ["Золото","Серебро"], ["Корабль","Подводная лодка"], ["Вино","Сок"],
+  ["Дракон","Динозавр"], ["Маска","Шляпа"], ["Парк","Лес"],
+  ["Мороженое","Молоко"], ["Замочная скважина","Ключ"], ["Ракета","Спутник"],
+  ["Маг","Колдун"], ["Пустыня","Тундра"], ["Дерево","Куст"],
+  ["Пирамида","Сфинкс"], ["Скрипач","Пианист"], ["Водопад","Фонтан"],
+  ["Охотник","Рыбак"], ["Нож","Ножницы"], ["Шахматы","Шашки"],
+  ["Лампа","Свеча"], ["Поезд","Трамвай"], ["Карта","Компас"],
+  ["Клоун","Фокусник"], ["Ананас","Манго"], ["Зеркало","Стекло"],
+  ["Мышь","Крыса"], ["Перчатки","Рукавицы"]
+];
+
+// ══════════════════════════════════════
+// STATE
+// ══════════════════════════════════════
+let client = null;
+let myId = '';
+let myName = '';
+let roomId = '';
+let isHost = false;
+let players = {}; // id -> {name, host, alive}
+let gameState = null;
+let myRole = null;
+let myWord = null;
+let currentTurn = null;
+let turnOrder = [];
+let turnIndex = 0;
+let timerInterval = null;
+let timerSeconds = 15;
+let myVote = null;
+let votes = {}; // voterId -> targetId
+let readyPlayers = new Set();
+let phase = 'lobby'; // lobby | rolereveal | game | vote | end
+let chatMessages = [];
+
+// Avatar colors
+const AVATAR_COLORS = ['#e63946','#f4a261','#2dc653','#4cc9f0','#9b5de5','#f72585','#06d6a0','#ffd166'];
+function avatarColor(id) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) % AVATAR_COLORS.length;
+  return AVATAR_COLORS[h];
+}
+function avatarLetter(name) { return (name || '?')[0].toUpperCase(); }
+
+// ══════════════════════════════════════
+// MQTT
+// ══════════════════════════════════════
+const MQTT_URL = 'wss://broker.hivemq.com:8884/mqtt';
+
+function connectMQTT(cb) {
+  myId = 'u_' + Math.random().toString(36).substr(2, 10);
+  const opts = {
+    clientId: myId,
+    clean: true,
+    reconnectPeriod: 3000,
+    connectTimeout: 10000
+  };
+  client = mqtt.connect(MQTT_URL, opts);
+  client.on('connect', () => {
+    setConnStatus('connected');
+    if (cb) cb();
+  });
+  client.on('error', () => setConnStatus('error'));
+  client.on('offline', () => setConnStatus('offline'));
+  client.on('reconnect', () => setConnStatus('reconnecting'));
+  client.on('message', onMessage);
+}
+
+function setConnStatus(s) {
+  const dot = document.getElementById('connDot');
+  const txt = document.getElementById('connText');
+  dot.className = 'conn-dot';
+  if (s === 'connected') { dot.classList.add('connected'); txt.textContent = 'Подключено'; }
+  else if (s === 'error') { dot.classList.add('error'); txt.textContent = 'Ошибка'; }
+  else if (s === 'offline') { txt.textContent = 'Не в сети'; }
+  else if (s === 'reconnecting') { txt.textContent = 'Переподключение...'; }
+}
+
+function sub(topic) { client.subscribe(`room/${roomId}/${topic}`); }
+function pub(topic, data) { client.publish(`room/${roomId}/${topic}`, JSON.stringify(data)); }
+
+function onMessage(topicRaw, payload) {
+  const topic = topicRaw.replace(`room/${roomId}/`, '');
+  let data;
+  try { data = JSON.parse(payload.toString()); } catch { return; }
+
+  switch (topic) {
+    case 'join': handleJoin(data); break;
+    case 'leave': handleLeave(data); break;
+    case 'state': handleState(data); break;
+    case 'chat': handleChat(data); break;
+    case 'vote': handleVote(data); break;
+    case 'ready': handleReady(data); break;
+    case 'sync_req': if (isHost) broadcastState(); break;
+  }
+}
+
+// ══════════════════════════════════════
+// ROOM MANAGEMENT
+// ══════════════════════════════════════
+function showJoin() {
+  const jc = document.getElementById('joinCard');
+  jc.style.display = jc.style.display === 'none' ? 'flex' : 'none';
+}
+
+function createRoom() {
+  const name = document.getElementById('playerName').value.trim();
+  if (!name) { toast('Введите имя!'); return; }
+  myName = name;
+  roomId = Math.random().toString(36).substr(2, 6).toUpperCase();
+  isHost = true;
+  connectMQTT(() => {
+    sub('join'); sub('leave'); sub('state'); sub('chat'); sub('vote'); sub('ready'); sub('sync_req');
+    players[myId] = { name: myName, host: true, alive: true };
+    showScreen('lobbyScreen');
+    updateLobby();
+    pub('join', { id: myId, name: myName, host: true });
+  });
+}
+
+function joinRoom() {
+  const name = document.getElementById('playerName').value.trim();
+  const code = document.getElementById('roomCodeInput').value.trim().toUpperCase();
+  if (!name) { toast('Введите имя!'); return; }
+  if (code.length < 4) { toast('Введите код комнаты!'); return; }
+  myName = name;
+  roomId = code;
+  isHost = false;
+  connectMQTT(() => {
+    sub('join'); sub('leave'); sub('state'); sub('chat'); sub('vote'); sub('ready'); sub('sync_req');
+    showScreen('lobbyScreen');
+    pub('join', { id: myId, name: myName, host: false });
+    pub('sync_req', { from: myId });
+    setTimeout(() => { if (Object.keys(players).length === 0) { players[myId] = { name: myName, host: false, alive: true }; updateLobby(); } }, 2000);
+  });
+}
+
+function handleJoin(data) {
+  if (!players[data.id]) {
+    players[data.id] = { name: data.name, host: data.host, alive: true };
+    if (isHost) broadcastState();
+    if (phase === 'lobby') updateLobby();
+    if (data.id !== myId) addSystemMsg(`${data.name} вошёл в игру`);
+  }
+}
+
+function handleLeave(data) {
+  if (players[data.id]) {
+    const name = players[data.id].name;
+    delete players[data.id];
+    if (isHost) broadcastState();
+    updateLobby();
+    addSystemMsg(`${name} покинул игру`);
+  }
+}
+
+function leaveRoom() {
+  if (client) pub('leave', { id: myId });
+  setTimeout(() => { location.reload(); }, 300);
+}
+
+function copyCode() {
+  navigator.clipboard.writeText(roomId).then(() => toast('Код скопирован!')).catch(() => toast(roomId));
+}
+
+function updateLobby() {
+  document.getElementById('displayCode').textContent = roomId;
+  const list = document.getElementById('lobbyPlayers');
+  const pArr = Object.values(players);
+  document.getElementById('playerCount').textContent = pArr.length;
+  list.innerHTML = pArr.map(p => `
+    <div class="player-item">
+      <div class="player-avatar" style="background:${avatarColor(p.name)};color:#fff">${avatarLetter(p.name)}</div>
+      <div class="player-name">${esc(p.name)}</div>
+      ${p.host ? `<div class="player-badge badge-host">Хост</div>` : ''}
+      ${p.name === myName ? `<div class="player-badge badge-you">Вы</div>` : ''}
+    </div>`).join('');
+  const startBtn = document.getElementById('startBtn');
+  if (isHost && pArr.length >= 2) {
+    startBtn.style.display = 'flex';
+    document.getElementById('waitingText').style.display = 'none';
+  } else {
+    startBtn.style.display = 'none';
+    document.getElementById('waitingText').style.display = 'block';
+    document.getElementById('waitingText').textContent = pArr.length < 2
+      ? 'Нужно минимум 2 игрока' : 'Ожидание хода хоста...';
+  }
+}
+
+// ══════════════════════════════════════
+// GAME START
+// ══════════════════════════════════════
+function startGame() {
+  if (!isHost) return;
+  const pArr = Object.keys(players);
+  if (pArr.length < 2) { toast('Нужно минимум 2 игрока!'); return; }
+
+  // Pick word pair
+  const pair = WORD_PAIRS[Math.floor(Math.random() * WORD_PAIRS.length)];
+  const civilWord = pair[0];
+  const spyWord = pair[1];
+
+  // Assign spy
+  const spyId = pArr[Math.floor(Math.random() * pArr.length)];
+
+  // Assign roles
+  const roles = {};
+  pArr.forEach(id => {
+    roles[id] = {
+      role: id === spyId ? 'spy' : 'civil',
+      word: id === spyId ? spyWord : civilWord
+    };
+  });
+
+  // Turn order (shuffle)
+  const order = [...pArr].sort(() => Math.random() - .5);
+
+  gameState = {
+    phase: 'rolereveal',
+    roles,
+    turnOrder: order,
+    turnIndex: 0,
+    votes: {},
+    alivePlayers: [...pArr],
+    round: 1
+  };
+
+  readyPlayers.clear();
+  broadcastState();
+}
+
+function broadcastState() {
+  pub('state', { state: gameState, players });
+}
+
+function handleState(data) {
+  if (data.players) {
+    players = data.players;
+  }
+  if (!data.state) { updateLobby(); return; }
+
+  const gs = data.state;
+  gameState = gs;
+  phase = gs.phase;
+
+  if (phase === 'rolereveal') {
+    // Assign my role/word
+    if (gs.roles && gs.roles[myId]) {
+      myRole = gs.roles[myId].role;
+      myWord = gs.roles[myId].word;
+    }
+    turnOrder = gs.turnOrder;
+    showRoleReveal();
+  } else if (phase === 'game') {
+    turnOrder = gs.turnOrder;
+    turnIndex = gs.turnIndex;
+    currentTurn = turnOrder[turnIndex];
+    votes = gs.votes || {};
+    showScreen('gameScreen');
+    updateGameUI();
+    if (currentTurn === myId) startMyTurn();
+  } else if (phase === 'vote') {
+    votes = gs.votes || {};
+    showScreen('voteScreen');
+    updateVoteUI();
+  } else if (phase === 'end') {
+    showEnd(gs.winner, gs.eliminatedName);
+  }
+}
+
+// ══════════════════════════════════════
+// ROLE REVEAL
+// ══════════════════════════════════════
+function showRoleReveal() {
+  showScreen('roleScreen');
+  readyPlayers.clear();
+  const isSpy = myRole === 'spy';
+  const html = `
+    <div class="role-reveal ${isSpy ? 'spy' : 'civil'}">
+      <span class="role-icon">${isSpy ? '🕵️' : '😇'}</span>
+      <div class="role-label">Ваша роль</div>
+      <div class="role-name">${isSpy ? 'Шпион' : 'Мирный'}</div>
+      <div class="word-label">${isSpy ? 'Ваше слово (отличается от других!)' : 'Секретное слово команды'}</div>
+      <div class="word-display">${esc(myWord)}</div>
+      ${isSpy ? `<div style="margin-top:14px;font-size:.78rem;color:var(--muted)">Вы шпион! Остальные не знают вашего слова.<br>Не выдайте себя!</div>` : `<div style="margin-top:14px;font-size:.78rem;color:var(--muted)">Вычислите шпиона по его подозрительным ответам!</div>`}
+    </div>`;
+  document.getElementById('roleRevealContent').innerHTML = html;
+
+  // Mini role for game screen
+  document.getElementById('myRoleMini').innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <div style="font-size:.8rem;color:${isSpy ? 'var(--spy)' : 'var(--civil)'}; font-weight:600">${isSpy ? '🕵️ Шпион' : '😇 Мирный'}</div>
+      <div style="font-family:Unbounded,sans-serif;font-weight:700;font-size:1rem">${esc(myWord)}</div>
+    </div>`;
+}
+
+function readyToPlay() {
+  readyPlayers.add(myId);
+  pub('ready', { id: myId });
+  document.querySelector('#roleScreen .btn').disabled = true;
+  document.querySelector('#roleScreen .btn').textContent = 'Ожидание остальных...';
+}
+
+function handleReady(data) {
+  readyPlayers.add(data.id);
+  if (isHost) {
+    const alive = gameState ? (gameState.alivePlayers || Object.keys(players)) : Object.keys(players);
+    if (readyPlayers.size >= alive.length) {
+      gameState.phase = 'game';
+      gameState.turnIndex = 0;
+      gameState.votes = {};
+      broadcastState();
+    }
+  }
+}
+
+// ══════════════════════════════════════
+// GAME UI
+// ══════════════════════════════════════
+function updateGameUI() {
+  const pArr = gameState.alivePlayers || Object.keys(players);
+  currentTurn = turnOrder[gameState.turnIndex];
+  const isMy = currentTurn === myId;
+  const curName = players[currentTurn] ? players[currentTurn].name : '?';
+
+  // Players list
+  const gl = document.getElementById('gamePlayers');
+  gl.innerHTML = Object.entries(players).map(([id, p]) => {
+    const alive = !gameState.alivePlayers || gameState.alivePlayers.includes(id);
+    const isCur = id === currentTurn && alive;
+    return `<div class="player-item${!alive ? ' eliminated' : ''}${isCur ? ' current-turn' : ''}">
+      <div class="player-avatar" style="background:${avatarColor(p.name)};color:#fff;font-size:.7rem">${avatarLetter(p.name)}</div>
+      <div class="player-name" style="font-size:.82rem">${esc(p.name)}${id === myId ? ' <span style="color:var(--muted);font-size:.7rem">(вы)</span>' : ''}</div>
+      ${!alive ? `<div class="player-badge badge-dead">выбыл</div>` : ''}
+      ${isCur ? `<span style="font-size:.8rem">🎙</span>` : ''}
+    </div>`;
+  }).join('');
+
+  // Turn indicator
+  document.getElementById('turnIndicator').textContent = isMy
+    ? '🎙 Ваш ход! Напишите сообщение в чат'
+    : `⏳ Ход игрока: ${curName}`;
+
+  // Chat input
+  document.getElementById('chatInput').disabled = !isMy;
+  document.getElementById('sendBtn').disabled = !isMy;
+  if (isMy) document.getElementById('chatInput').focus();
+}
+
+// ══════════════════════════════════════
+// TIMER
+// ══════════════════════════════════════
+function startMyTurn() {
+  timerSeconds = 15;
+  showTimer(true);
+  updateTimer();
+  timerInterval = setInterval(() => {
+    timerSeconds--;
+    updateTimer();
+    if (timerSeconds <= 0) {
+      clearInterval(timerInterval);
+      endMyTurn(true);
+    }
+  }, 1000);
+}
+
+function showTimer(visible) {
+  document.getElementById('timerWrap').style.display = visible ? 'flex' : 'none';
+  document.getElementById('timerBarWrap').style.display = visible ? 'block' : 'none';
+}
+
+function updateTimer() {
+  const tv = document.getElementById('timerValue');
+  tv.textContent = timerSeconds;
+  tv.style.color = timerSeconds <= 5 ? 'var(--accent)' : timerSeconds <= 10 ? 'var(--accent2)' : 'var(--text)';
+  document.getElementById('timerBar').style.width = (timerSeconds / 15 * 100) + '%';
+  document.getElementById('timerLabel').textContent = `Ваш ход`;
+}
+
+function endMyTurn(timeout = false) {
+  clearInterval(timerInterval);
+  showTimer(false);
+  document.getElementById('chatInput').disabled = true;
+  document.getElementById('sendBtn').disabled = true;
+  if (timeout) addSystemMsg('Время вышло!');
+  if (isHost) advanceTurn();
+}
+
+function advanceTurn() {
+  const alive = gameState.alivePlayers;
+  const aliveOrder = turnOrder.filter(id => alive.includes(id));
+  let nextIdx = (gameState.turnIndex + 1);
+  
+  // Check if everyone has gone
+  if (nextIdx >= aliveOrder.length) {
+    // Move to vote
+    gameState.phase = 'vote';
+    gameState.votes = {};
+    broadcastState();
+  } else {
+    gameState.turnIndex = nextIdx;
+    // Broadcast with updated turnIndex referencing original turnOrder
+    // Find actual next alive player
+    let found = false;
+    for (let i = nextIdx; i < turnOrder.length; i++) {
+      if (alive.includes(turnOrder[i])) {
+        gameState.turnIndex = i;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      gameState.phase = 'vote';
+      gameState.votes = {};
+    }
+    broadcastState();
+  }
+}
+
+// ══════════════════════════════════════
+// CHAT
+// ══════════════════════════════════════
+function sendChat() {
+  const input = document.getElementById('chatInput');
+  const msg = input.value.trim();
+  if (!msg) return;
+  input.value = '';
+  const data = { sender: myId, name: myName, text: msg, ts: Date.now() };
+  pub('chat', data);
+  handleChat(data);
+  endMyTurn(false);
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && document.getElementById('chatInput') === document.activeElement) {
+    if (!document.getElementById('sendBtn').disabled) sendChat();
+  }
+});
+
+function handleChat(data) {
+  chatMessages.push(data);
+  const box = document.getElementById('chatBox');
+  const div = document.createElement('div');
+  div.className = 'chat-msg';
+  const isMe = data.sender === myId;
+  div.innerHTML = `
+    <div class="msg-sender">${esc(data.name)}${isMe ? ' (вы)' : ''}</div>
+    <div class="msg-bubble" style="${isMe ? 'border-color:rgba(244,162,97,.3);' : ''}">${esc(data.text)}</div>`;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+function addSystemMsg(text) {
+  const box = document.getElementById('chatBox');
+  if (!box) return;
+  const div = document.createElement('div');
+  div.className = 'chat-msg system';
+  div.innerHTML = `<div class="msg-bubble">${esc(text)}</div>`;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+// ══════════════════════════════════════
+// VOTING
+// ══════════════════════════════════════
+function updateVoteUI() {
+  document.getElementById('phaseText').textContent = 'Голосование';
+  const alive = gameState.alivePlayers;
+  const vl = document.getElementById('voteList');
+  const voteCounts = {};
+  alive.forEach(id => voteCounts[id] = 0);
+  Object.values(votes).forEach(tid => { if (voteCounts[tid] !== undefined) voteCounts[tid]++; });
+
+  vl.innerHTML = alive.map(id => {
+    const p = players[id];
+    if (!p) return '';
+    const isMe = id === myId;
+    const iVoted = votes[myId] === id;
+    return `<div class="vote-item${iVoted ? ' voted-for' : ''}" onclick="castVote('${id}')">
+      <div class="player-avatar" style="background:${avatarColor(p.name)};color:#fff;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-family:Unbounded;font-weight:700">${avatarLetter(p.name)}</div>
+      <div style="flex:1;font-weight:500">${esc(p.name)}${isMe ? ' <span style="color:var(--muted);font-size:.75rem">(вы)</span>' : ''}</div>
+      <div class="vote-count">${voteCounts[id] || ''}</div>
+      ${iVoted ? `<span style="font-size:.75rem;color:var(--accent)">✓ ваш голос</span>` : ''}
+    </div>`;
+  }).join('');
+
+  const totalVoters = alive.length;
+  const totalVotes = Object.keys(votes).length;
+  document.getElementById('voteStatus').innerHTML = `
+    <div class="text-muted">Проголосовали: ${totalVotes} / ${totalVoters}</div>
+    ${totalVotes >= totalVoters && isHost ? `<button class="btn btn-primary" style="margin-top:12px" onclick="resolveVote()">Подвести итог</button>` : ''}`;
+}
+
+function castVote(targetId) {
+  if (myVote) { toast('Вы уже проголосовали!'); return; }
+  if (targetId === myId) { toast('Нельзя голосовать за себя!'); return; }
+  if (!gameState.alivePlayers.includes(myId)) { toast('Вы выбыли из игры!'); return; }
+  myVote = targetId;
+  pub('vote', { voterId: myId, targetId });
+}
+
+function handleVote(data) {
+  votes[data.voterId] = data.targetId;
+  gameState.votes = votes;
+  if (phase === 'vote') updateVoteUI();
+
+  // Auto-resolve if all alive players voted
+  if (isHost) {
+    const alive = gameState.alivePlayers;
+    const voters = alive.filter(id => votes[id]);
+    if (voters.length >= alive.length) {
+      setTimeout(resolveVote, 800);
+    }
+  }
+}
+
+function resolveVote() {
+  const alive = gameState.alivePlayers;
+  const voteCounts = {};
+  alive.forEach(id => voteCounts[id] = 0);
+  Object.entries(votes).forEach(([vId, tId]) => {
+    if (voteCounts[tId] !== undefined) voteCounts[tId]++;
+  });
+
+  let maxVotes = 0;
+  let eliminated = null;
+  Object.entries(voteCounts).forEach(([id, count]) => {
+    if (count > maxVotes) { maxVotes = count; eliminated = id; }
+  });
+
+  if (!eliminated) { toast('Никто не выбыл (ничья)!'); return; }
+
+  const elimName = players[eliminated] ? players[eliminated].name : '?';
+  const elimRole = gameState.roles[eliminated] ? gameState.roles[eliminated].role : 'civil';
+  const newAlive = alive.filter(id => id !== eliminated);
+  const aliveSpy = newAlive.some(id => gameState.roles[id] && gameState.roles[id].role === 'spy');
+
+  let winner = null;
+  if (elimRole === 'spy') winner = 'civil';
+  else if (newAlive.length <= 2 && aliveSpy) winner = 'spy';
+
+  if (winner) {
+    gameState.phase = 'end';
+    gameState.winner = winner;
+    gameState.eliminatedName = elimName;
+    gameState.eliminatedRole = elimRole;
+    gameState.alivePlayers = newAlive;
+    broadcastState();
+  } else {
+    // Continue
+    gameState.phase = 'rolereveal';
+    gameState.alivePlayers = newAlive;
+    gameState.votes = {};
+    gameState.eliminatedName = elimName;
+    gameState.eliminatedRole = elimRole;
+    gameState.turnIndex = 0;
+    // Shuffle turn order for remaining players
+    gameState.turnOrder = [...newAlive].sort(() => Math.random() - .5);
+    readyPlayers.clear();
+    broadcastState();
+  }
+}
+
+// ══════════════════════════════════════
+// END GAME
+// ══════════════════════════════════════
+function showEnd(winner, elimName) {
+  const isWin = (winner === 'civil' && myRole !== 'spy') || (winner === 'spy' && myRole === 'spy');
+  const overlay = document.getElementById('overlay');
+  const title = document.getElementById('overlayTitle');
+  const sub = document.getElementById('overlaySub');
+
+  overlay.classList.add('show');
+  playConfetti(isWin);
+
+  if (winner === 'civil') {
+    title.innerHTML = `<span style="color:var(--green)">🎉 Мирные победили!</span>`;
+    sub.innerHTML = `Шпион разоблачён!<br><span style="color:var(--accent)">${esc(elimName)}</span> оказался шпионом.<br>Ваша роль: ${myRole === 'spy' ? '🕵️ Шпион' : '😇 Мирный'}`;
+  } else {
+    title.innerHTML = `<span style="color:var(--accent)">🕵️ Шпион победил!</span>`;
+    sub.innerHTML = `Шпиону удалось выжить!<br>${esc(elimName)} — ${myRole === 'spy' ? 'это были вы!' : 'не был шпионом.'}<br>Ваша роль: ${myRole === 'spy' ? '🕵️ Шпион' : '😇 Мирный'}`;
+  }
+}
+
+document.getElementById('overlayBtn').onclick = () => { location.reload(); };
+
+// Handle state when elimination happens mid-game
+function handleElimination() {
+  if (gameState && gameState.eliminatedName) {
+    playElimination(gameState.eliminatedName);
+    addSystemMsg(`${gameState.eliminatedName} выбывает! (${gameState.eliminatedRole === 'spy' ? 'Шпион' : 'Мирный'})`);
+    myVote = null;
+  }
+}
+
+// ══════════════════════════════════════
+// SCREEN SWITCHER
+// ══════════════════════════════════════
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  if (id === 'gameScreen') {
+    // Restore chat
+    document.getElementById('chatBox').innerHTML = '';
+    chatMessages.forEach(m => handleChat(m));
+    updateGameUI();
+  }
+  if (id === 'voteScreen') {
+    myVote = null;
+    updateVoteUI();
+  }
+  if (id === 'rolereveal' && gameState && gameState.eliminatedName) {
+    handleElimination();
+  }
+}
+
+// Intercept rolereveal phase transitions to show elimination animation
+const origHandleState = handleState;
+
+// ══════════════════════════════════════
+// UTILS
+// ══════════════════════════════════════
+function esc(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// Handle state and show elimination when appropriate
+const _origHandleState = handleState;
+function handleStateWrapper(data) {
+  const prevPhase = phase;
+  _origHandleState(data);
+  // Show elimination if we transitioned from vote or went back to rolereveal
+  if (prevPhase === 'vote' && data.state && data.state.eliminatedName) {
+    handleElimination();
+  }
+}
+
+// Override the message handler to use wrapper
+function onMessage(topicRaw, payload) {
+  const topic = topicRaw.replace(`room/${roomId}/`, '');
+  let data;
+  try { data = JSON.parse(payload.toString()); } catch { return; }
+  switch (topic) {
+    case 'join': handleJoin(data); break;
+    case 'leave': handleLeave(data); break;
+    case 'state': handleStateWrapper(data); break;
+    case 'chat': handleChat(data); break;
+    case 'vote': handleVote(data); break;
+    case 'ready': handleReady(data); break;
+    case 'sync_req': if (isHost) broadcastState(); break;
+  }
+}
+
+// Reconnect logic - re-sub and re-request state
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && client && roomId) {
+    pub('sync_req', { from: myId });
+  }
+});
+</script>
+</body>
+</html>
